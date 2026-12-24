@@ -1,12 +1,12 @@
 // Everything lives in this phone's IndexedDB. There is no server.
-export const STORES = ['trips', 'cities', 'hubs', 'segments', 'places', 'steps', 'hops', 'people', 'links', 'photos'];
+export const STORES = ['trips', 'cities', 'hubs', 'segments', 'places', 'steps', 'hops', 'people', 'links', 'photos', 'items', 'checks'];
 let db;
 const done = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 const finish = t => new Promise((ok, no) => { t.oncomplete = () => ok(); t.onerror = t.onabort = () => no(t.error || new Error('Storage was interrupted')); });
 
 export function open(name = 'medora') {
-  const r = indexedDB.open(name, 1);
-  r.onupgradeneeded = () => { for (const s of [...STORES, 'files']) r.result.createObjectStore(s, { keyPath: 'id' }); };
+  const r = indexedDB.open(name, 2);
+  r.onupgradeneeded = () => { for (const s of [...STORES, 'files']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' }); };
   return done(r).then(d => { db = d; d.onversionchange = () => d.close(); return d; });
 }
 export async function loadAll() {

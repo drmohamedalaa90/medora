@@ -5,7 +5,7 @@ import { AIRPORTS } from './airports.js';
 
 /* ================= state ================= */
 let S = {}, tripId = null, editing = false, waitingSW = null;
-const TYPE_STORE = { hub: 'hubs', segment: 'segments', place: 'places', city: 'cities', person: 'people' };
+const TYPE_STORE = { hub: 'hubs', segment: 'segments', place: 'places', city: 'cities', person: 'people', item: 'items' };
 const by = (store, id) => S[store].find(x => x.id === id);
 const get = (type, id) => by(TYPE_STORE[type], id);
 const mine = store => S[store].filter(x => x.trip_id === tripId);
@@ -35,7 +35,7 @@ const KIND = { origin: ['Start', 'house'], airport: ['Airport', 'plane-takeoff']
 const STATUS = { saved: 'Saved', found: 'Found', visited: 'Visited', skipped: 'Skipped', closed: 'Closed' };
 const PRIO = { must: 'Must see', should: 'Should see', optional: 'Optional' };
 const placeKind = p => /viewpoint/i.test(p.category) ? 'viewpoint' : /restaurant|café|cafe|food/i.test(p.category) ? 'restaurant' : /event|christmas market/i.test(p.category) ? 'event' : 'place';
-const kindOf = (type, e) => type === 'segment' ? MODE[e.mode] || MODE.custom : type === 'hub' ? KIND[e.hub_type] || KIND.custom : type === 'city' ? ['City', 'map-pin'] : [e.category || KIND[placeKind(e)][0], KIND[placeKind(e)][1]];
+const kindOf = (type, e) => type === 'segment' ? MODE[e.mode] || MODE.custom : type === 'hub' ? KIND[e.hub_type] || KIND.custom : type === 'city' ? ['City', 'map-pin'] : type === 'item' ? [e.category, packIcon(e.category)] : [e.category || KIND[placeKind(e)][0], KIND[placeKind(e)][1]];
 const cityName = id => by('cities', id)?.city_name || '';
 const hubShort = h => h ? (h.code || h.name) : '';
 const hubCity = h => cityName(h?.city_id) || h?.name || '';
@@ -58,6 +58,7 @@ const hopText = h => !h || (!h.mode && !h.minutes) ? '' : `${(MODE[h.mode] || ['
 
 /* ================= photos ================= */
 const photosOf = (type, id) => S.photos.filter(p => !p.stock && ((p.owner_type === type && p.owner_id === id) || p.also?.some(a => a.type === type && a.id === id))).sort((a, b) => (a.taken_at || '').localeCompare(b.taken_at || ''));
+const memory = p => !p.stock && p.owner_type !== 'item';
 const sameName = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
 function cover(type, id) {
   const e = get(type, id), own = photosOf(type, id), main = own.find(p => p.is_cover && p.owner_id === id); if (main) return main;
@@ -91,7 +92,8 @@ const addPhotos = attempt(async (files, type, id, extra = {}) => {
     } catch (x) { if (x.name === 'QuotaExceededError') { if (good.length) await save({ photos: good }); throw x; } bad.push(f.name); }
   }
   const off = extra.is_cover ? S.photos.filter(p => p.owner_id === id && p.is_cover).map(p => ({ ...p, is_cover: false })) : [];
-  if (good.length) { await save({ photos: [...off, ...good] }); refreshSheets(); }
+  const old = type === 'item' && good.length ? S.photos.filter(p => p.owner_type === 'item' && p.owner_id === id).map(p => p.id) : [];
+  if (good.length) { await save({ photos: [...off.filter(p => !old.includes(p.id)), ...good] }, old.length ? { photos: old, files: old } : {}); dropUrls(old); refreshSheets(); }
   toast(bad.length ? `${good.length} saved. Could not read: ${bad.join(', ')}` : `${good.length === 1 ? 'Photo' : good.length + ' photos'} saved with ${nameOf(type, e) || e.name}`);
   return good;
 });
@@ -106,7 +108,7 @@ function viewPhoto(id) {
     const o = get(p.owner_type, p.owner_id);
     return `<div class="full">${pic(id, p.caption || 'Photo', true)}</div><div class="pad"><h2>${esc(p.caption || nameOf(p.owner_type, o) || p.owner_label || 'Photo')}</h2>
       <p class="meta">${[nameOf(p.owner_type, o) || p.owner_label, cityName(p.city_id), dt(p.taken_at)].filter(Boolean).map(esc).join(' · ')}</p>${p.note ? `<p>${esc(p.note)}</p>` : ''}
-      <div class="row"><button class="btn quiet" type="button" data-act="editphoto" data-id="${id}">${icon('pencil')}Edit details</button><button class="btn quiet" type="button" data-act="mainphoto" data-id="${id}">${icon('star')}${p.is_cover ? 'Main photo' : 'Make main photo'}</button><button class="btn quiet" type="button" data-act="delphoto" data-id="${id}">${icon('trash-2')}Delete</button></div></div>`;
+      <div class="row"><button class="btn quiet" type="button" data-act="editphoto" data-id="${id}">${icon('pencil')}Edit details</button>${p.owner_type === 'item' ? changePhoto('item', p.owner_id).replace('data-act', 'data-then="close" data-act') : `<button class="btn quiet" type="button" data-act="mainphoto" data-id="${id}">${icon('star')}${p.is_cover ? 'Main photo' : 'Make main photo'}</button>`}<button class="btn quiet" type="button" data-act="delphoto" data-id="${id}">${icon('trash-2')}Delete</button></div></div>`;
   }, { cls: 'viewer', label: 'Photo' });
 }
 
@@ -216,7 +218,7 @@ function draw() {
   app.dataset.trip = tripId;
   app.innerHTML = `<header class="bar">${tripPick()}<button class="btn bar-btn" type="button" data-act="manage">${icon('settings-2')}Manage</button></header>
   ${here ? hereCard(here, loc) : ''}${next ? nextCard(here, next) : l.length ? finale() : `<section class="empty"><h2>This plan is empty</h2><p>Add your first flight, bus or train. Medora creates the stations around it.</p><button class="btn dark" type="button" data-act="addtransport">${icon('plus')}Add transport</button></section>`}
-  ${after ? afterCard(next, after) : ''}${backupNote()}
+  ${packCard(here, next)}${after ? afterCard(next, after) : ''}${backupNote()}
   ${l.length ? `<section class="journey"><div class="head"><h2>The full journey</h2><button class="btn quiet" type="button" data-act="edit" aria-pressed="${editing}">${editing ? 'Done' : icon('pencil') + 'Edit'}</button></div>${line(l, here, next, had ? open : null)}</section>` : ''}`;
   hydrate(app);
 }
@@ -295,7 +297,7 @@ const changePhoto = (type, id) => `<button class="btn quiet" type="button" data-
 const top = (type, e, over) => `<div class="cover" data-dropto="${type}:${e.id}">${figure(type, e.id, '', true)}</div><div class="pad"><p class="over">${over}</p><h1>${esc(nameOf(type, e))}</h1>`;
 
 function openEntity(type, id) {
-  const page = { place: placePage, hub: hubPage, segment: segPage, city: cityPage, person: personPage }[type];
+  const page = { place: placePage, hub: hubPage, segment: segPage, city: cityPage, person: personPage, item: itemPage }[type];
   sheet(() => { const e = get(type, id); return e ? page(e) : '<div class="pad"><h2>Removed</h2><p>This is no longer in your plan.</p></div>'; }, { cls: 'page', label: nameOf(type, get(type, id)) });
 }
 function placePage(p) {
@@ -329,7 +331,7 @@ function segPage(s) {
   const end = (h, t, l) => `<button type="button" class="end" data-act="open" data-type="hub" data-id="${h.id}"><span class="over">${l}</span><strong>${fmtTime(t) || '--:--'}</strong><b>${esc(h.code || h.name)}</b><span class="meta">${h.code ? esc(h.name) + '<br>' : ''}${fmtDate(t)}</span></button>`;
   return top('segment', s, `${(MODE[s.mode] || MODE.custom)[0]}${s.provider ? ' · ' + esc(s.provider) : ''}${s.service_number ? ' · ' + esc(s.service_number) : ''}`) + `<div class="ticket">${end(a, s.depart_at, 'Departure')}<span class="mid">${icon((MODE[s.mode] || MODE.custom)[1])}${fmtMins(segMins(s))}</span>${end(b, s.arrive_at, 'Arrival')}</div>
   <p class="fine">Local time at each end.${legs.length > 1 ? ` Leg ${s.leg} of ${legs.length} in one journey.` : ''}</p><dl>${rowInfo('Seat', esc(s.seat))}${rowInfo('Platform', esc(s.platform))}${rowInfo('Terminal', esc(s.terminal))}${rowInfo('Bags', esc(s.baggage))}${rowInfo('Aircraft', esc(s.aircraft))}${rowInfo('Price', esc(money(s)))}${rowInfo('Notes', esc(s.notes))}</dl>
-  <div class="row">${ext(mapAt(a), icon('map') + 'Departure map')}${ext(mapAt(b), icon('map') + 'Arrival map')}<button class="btn quiet" type="button" data-act="editseg" data-id="${s.id}">${icon('pencil')}Edit transport</button>${changePhoto('segment', s.id)}<button class="btn quiet" type="button" data-act="delseg" data-id="${s.id}">${icon('trash-2')}Remove</button></div>
+  <div class="row">${ext(mapAt(a), icon('map') + 'Departure map')}${ext(mapAt(b), icon('map') + 'Arrival map')}<button class="btn quiet" type="button" data-act="pack" data-id="${s.id}">${icon('list-checks')}Checklist</button><button class="btn quiet" type="button" data-act="editseg" data-id="${s.id}">${icon('pencil')}Edit transport</button>${changePhoto('segment', s.id)}<button class="btn quiet" type="button" data-act="delseg" data-id="${s.id}">${icon('trash-2')}Remove</button></div>
   ${memories('segment', s.id)}${c?.credit ? `<p class="fine">Photo: ${safeUrl(c.credit_url) ? ext(c.credit_url, esc(c.credit), '') : esc(c.credit)}</p>` : ''}</div>`;
 }
 function cityPage(c) {
@@ -400,7 +402,7 @@ function peoplePage(filter = {}) {
 }
 function photosPage() {
   sheet(() => {
-    const all = S.photos.filter(p => !p.stock && p.trip_id === tripId), g = new Map();
+    const all = S.photos.filter(p => memory(p) && p.trip_id === tripId), g = new Map();
     for (const p of all.sort((a, b) => (a.taken_at || '').localeCompare(b.taken_at || ''))) { const c = cityName(p.city_id) || p.city_label || 'On the road', o = nameOf(p.owner_type, get(p.owner_type, p.owner_id)) || p.owner_label || 'Trip'; if (!g.has(c)) g.set(c, new Map()); const m = g.get(c); if (!m.has(o)) m.set(o, []); m.get(o).push(p); }
     return `<div class="pad"><h1>Photos</h1>${all.length ? [...g].map(([c, m]) => `<h2>${esc(c)}</h2>${[...m].map(([o, ps]) => `<h3>${esc(o)} (${ps.length})</h3><div class="photos">${ps.map(p => `<button type="button" data-act="photo" data-id="${p.id}">${pic(p.id, p.caption || o)}</button>`).join('')}</div>`).join('')}`).join('') : '<p class="empty">No photos yet. Open a place, flight or hostel and add photos there, so each one keeps its place.</p>'}</div>`;
   }, { cls: 'page', label: 'Photos' });
@@ -416,7 +418,7 @@ function storyPage() {
         out.push(`<section class="ch"><h2>${esc(c.city_name)}</h2><p class="meta">${esc(range(c.id))}</p>${v.length ? v.map(p => { const ph = photosOf('place', p.id); return `<article><h3>${esc(p.name)}</h3><p>${esc(p.why_important || p.history_summary || '')}</p>${ph.length ? `<div class="photos">${ph.map(x => `<button type="button" data-act="photo" data-id="${x.id}">${pic(x.id, x.caption)}</button>`).join('')}</div>` : ''}</article>`; }).join('') : '<p class="meta">Places you mark visited will be told here.</p>'}${pe.length ? `<h3>Who I met</h3><div class="people">${pe.map(personCard).join('')}</div>` : ''}</section>`);
       }
     }
-    const v = mine('places').filter(p => p.visit_status === 'visited').length, ph = S.photos.filter(p => !p.stock && p.trip_id === tripId).length, pe = new Set(S.links.filter(x => x.trip_id === tripId).map(x => x.person_id)).size;
+    const v = mine('places').filter(p => p.visit_status === 'visited').length, ph = S.photos.filter(p => memory(p) && p.trip_id === tripId).length, pe = new Set(S.links.filter(x => x.trip_id === tripId).map(x => x.person_id)).size;
     return `<div class="pad"><p class="over">Trip story</p><h1>${esc(trip().title)}</h1><p class="meta">${fmtDate(trip().start_date)} to ${fmtDate(trip().end_date)} · ${v} place${v === 1 ? '' : 's'} visited · ${ph} photo${ph === 1 ? '' : 's'} · ${pe} ${pe === 1 ? 'person' : 'people'} met</p>${out.join('')}</div>`;
   }, { cls: 'page', label: 'Trip story' });
 }
@@ -495,7 +497,7 @@ const removeSeg = attempt(async id => {
   const s = by('segments', id); if (!await ask(`Remove ${segTitle(s)}?`, 'Its stations are removed too when nothing else uses them. Photos and people stay in your memories.', 'Remove', true)) return;
   const l = steps(), i = l.findIndex(x => x.entity_id === id), del = [l[i]?.id], near = [l[i - 1], l[i + 1]], segs = mine('segments').filter(x => x.id !== id), hubsDel = [];
   for (const [k, n] of near.entries()) if (n?.entity_type === 'hub' && !n.inner && n.role !== 'origin') { const other = k ? l[i + 2] : l[i - 2]; if (other?.entity_type === 'segment') continue; del.push(n.id); if (!segs.some(x => x.from_hub_id === n.entity_id || x.to_hub_id === n.entity_id)) hubsDel.push(n.entity_id); }
-  await save({ photos: orphans([id, ...hubsDel]), links: orphanLinks([id, ...hubsDel]) }, { steps: del.filter(Boolean), segments: [id], hubs: hubsDel }); refreshSheets(); toast('Transport removed');
+  await save({ photos: orphans([id, ...hubsDel]), links: orphanLinks([id, ...hubsDel]) }, { steps: del.filter(Boolean), segments: [id], hubs: hubsDel, checks: S.checks.filter(c => c.segment_id === id).map(c => c.id) }); refreshSheets(); toast('Transport removed');
 });
 /** Keeps the name of what a memory belonged to when that thing leaves the plan. */
 const orphans = ids => S.photos.filter(p => !p.stock && p.owner_type !== 'person' && ids.includes(p.owner_id)).map(p => ({ ...p, owner_label: nameOf(p.owner_type, get(p.owner_type, p.owner_id)), city_label: cityName(p.city_id) }));
@@ -505,22 +507,82 @@ const removeEntity = attempt(async (type, id) => {
   await save({ photos: orphans([id]), links: orphanLinks([id]) }, { [TYPE_STORE[type]]: [id], steps: steps().filter(s => s.entity_id === id).map(s => s.id) }); refreshSheets(); toast(`${e.name} removed`);
 });
 
+/* ================= packing: one list of things, ticked again before every transfer ================= */
+const PACK = [['Essentials', 'wallet'], ['Electronics', 'smartphone'], ['Clothes', 'shirt'], ['Accessories', 'umbrella'], ['Self care', 'bath'], ['Food and coffee', 'coffee']];
+const packIcon = c => PACK.find(x => x[0] === c)?.[1] || 'package';
+const items = () => mine('items').sort((a, b) => (a.order_index ?? 1e9) - (b.order_index ?? 1e9) || (a.created_at || '').localeCompare(b.created_at || ''));
+const taking = () => items().filter(x => !x.gone);
+const checkId = (seg, item) => `${seg}|${item}`;
+const isPacked = (seg, item) => S.checks.some(c => c.id === checkId(seg, item));
+const transfers = () => steps().filter(s => s.entity_type === 'segment').map(ent).filter(Boolean);
+/** The transfer you are getting ready for: the first one still ahead of you. */
+function nextTransfer() { const l = steps(), { here } = position(l), i = here ? l.findIndex(s => s.id === here.id) : -1; return ent(l.slice(i + 1).find(s => s.entity_type === 'segment' && s.status === 'todo')); }
+const categories = list => { const o = PACK.map(x => x[0]), k = [...new Set(list.map(x => x.category))]; return [...o.filter(c => k.includes(c)), ...k.filter(c => !o.includes(c))]; };
+function packCard(here, next) {
+  const g = nextTransfer(), l = taking(); if (!g || !l.length) return '';
+  const miss = l.filter(x => !isPacked(g.id, x.id)), soon = !here || here.role === 'origin' || ['checkout', 'luggage', 'depart', 'arrive'].includes(next?.role) || next?.entity_type === 'segment';
+  return `<button class="after ${miss.length && soon ? 'hot' : ''}" type="button" data-act="pack" data-id="${g.id}"><span class="ph thumb ${miss.length ? '' : 'ok'}">${icon(miss.length ? 'list-checks' : 'check')}</span><span><span class="over">Checklist for ${esc(segLabel(g))}</span><b>${miss.length ? `${l.length - miss.length} of ${l.length} packed` : 'Everything is packed'}</b>${miss.length ? `<span class="meta">Still to pack: ${miss.slice(0, 3).map(x => `<bdi>${esc(x.name)}</bdi>`).join(', ')}${miss.length > 3 ? ` and ${miss.length - 3} more` : ''}</span>` : ''}</span>${icon('chevron-right')}</button>`;
+}
+function packRow(x, seg) {
+  const on = seg && isPacked(seg, x.id), c = cover('item', x.id);
+  return `<li class="item ${on ? 'on' : ''}">${seg && !x.gone ? `<button class="tick" type="button" role="checkbox" aria-checked="${on}" aria-label="${esc(x.name)}" data-act="tick" data-id="${x.id}" data-seg="${seg}">${icon(on ? 'check' : 'circle')}</button>` : ''}
+  <button class="pic" type="button" data-act="${c ? 'photo' : 'changephoto'}" data-type="item" data-id="${c ? c.id : x.id}" aria-label="${c ? 'Enlarge photo of' : 'Add a photo of'} ${esc(x.name)}">${c ? pic(c.id) : icon('camera')}</button>
+  <button class="what" type="button" data-act="open" data-type="item" data-id="${x.id}"><b dir="auto">${esc(x.name)}</b>${x.qty ? `<span class="meta" dir="auto">${esc(x.qty)}</span>` : x.ask ? `<span class="need">${esc(x.ask)}</span>` : ''}${x.note ? `<span class="warn" dir="auto">${esc(x.note)}</span>` : ''}</button></li>`;
+}
+function packPage(id) {
+  let seg = by('segments', id)?.id || nextTransfer()?.id || transfers()[0]?.id || '', missing = false;
+  const d = sheet(() => {
+    const tr = transfers(); if (seg && !tr.some(g => g.id === seg)) seg = tr[0]?.id || '';
+    const all = items(), l = taking(), done = l.filter(x => seg && isPacked(seg, x.id)).length, show = missing && seg ? l.filter(x => !isPacked(seg, x.id)) : l, gone = all.filter(x => x.gone);
+    return `<div class="pad"><h1>Packing checklist</h1>${tr.length ? `<div class="filters"><label class="wide"><span>Before which transfer?</span><select data-pack="seg">${tr.map(g => `<option value="${g.id}" ${g.id === seg ? 'selected' : ''}>${esc(`${fmtDate(g.depart_at).slice(0, 5)} · ${segTitle(g)}`)}</option>`).join('')}</select></label></div>` : '<p class="meta">Add a flight, bus or train and each one gets its own checklist.</p>'}
+    ${l.length && seg ? `<div class="prog"><progress max="${l.length}" value="${done}" aria-label="Things packed"></progress><b>${done === l.length ? 'Everything is packed. Have a good trip.' : `${done} of ${l.length} packed`}</b></div><label class="check"><input type="checkbox" data-pack="missing" ${missing ? 'checked' : ''}> Show only what is missing</label>` : ''}
+    ${categories(show).map(c => { const m = l.filter(x => x.category === c), n = m.filter(x => seg && isPacked(seg, x.id)).length; return `<section class="cat"><div class="head"><h2>${icon(packIcon(c))}<bdi>${esc(c)}</bdi>${seg ? ` <span class="meta">${n}/${m.length}</span>` : ''}</h2></div><ul class="items">${show.filter(x => x.category === c).map(x => packRow(x, seg)).join('')}<li><button class="additem" type="button" data-act="additem" data-cat="${esc(c)}">${icon('plus')}<span>Add to <bdi>${esc(c)}</bdi></span></button></li></ul></section>`; }).join('')}
+    ${all.length ? '' : '<p class="empty">Add the things you travel with once. Medora then asks you about them before every transfer.</p>'}
+    <div class="row"><button class="btn dark" type="button" data-act="additem">${icon('plus')}Add an item</button></div>
+    ${gone.length ? `<h2>Not coming along</h2><p class="meta">Used up or left at home. Medora does not ask about these.</p><ul class="items gone">${gone.map(x => packRow(x, '')).join('')}</ul>` : ''}</div>`;
+  }, { cls: 'page', label: 'Packing checklist' });
+  d.addEventListener('change', e => { const k = e.target.dataset?.pack; if (!k) return; if (k === 'seg') seg = e.target.value; else missing = e.target.checked; d.refresh(); $(`[data-pack="${k}"]`, d)?.focus(); });
+}
+const tick = attempt(async d => {
+  const k = checkId(d.seg, d.id), on = isPacked(d.seg, d.id);
+  await (on ? save({}, { checks: [k] }) : save({ checks: [{ id: k, trip_id: tripId, segment_id: d.seg, item_id: d.id, at: Date.now() }] }));
+  refreshSheets(); [...document.querySelectorAll('.tick')].find(b => b.dataset.id === d.id)?.focus({ preventScroll: true });
+});
+function itemPage(x) {
+  const c = cover('item', x.id), t = transfers();
+  return `<div class="cover" data-dropto="item:${x.id}">${c ? `<button class="hero" type="button" data-act="photo" data-id="${c.id}" aria-label="Enlarge photo">${figure('item', x.id, '', true)}</button>` : figure('item', x.id)}</div><div class="pad"><p class="over"><bdi>${esc(x.category)}</bdi></p><h1 dir="auto">${esc(x.name)}</h1>${x.note ? `<p class="warn" dir="auto">${esc(x.note)}</p>` : ''}
+  <dl>${rowInfo('Amount', esc(x.qty) || (x.ask ? `<span class="need">${esc(x.ask)}</span>` : ''))}${x.gone ? rowInfo('Status', 'Not coming along') : t.map(g => rowInfo(`${fmtDate(g.depart_at).slice(0, 5)} ${esc(segLabel(g))}`, isPacked(g.id, x.id) ? 'Packed' : 'Not ticked')).join('')}</dl>
+  <div class="row"><button class="btn dark" type="button" data-act="edititem" data-id="${x.id}">${icon('pencil')}Edit</button><button class="btn quiet" type="button" data-act="changephoto" data-type="item" data-id="${x.id}">${icon('camera')}${c ? 'Change photo' : 'Add photo'}</button><button class="btn quiet" type="button" data-act="goneitem" data-id="${x.id}">${x.gone ? 'Take it along again' : 'Used up or left at home'}</button><button class="btn quiet" type="button" data-act="delitem" data-id="${x.id}">${icon('trash-2')}Delete</button></div></div>`;
+}
+function editItem(id, cat) {
+  const x = id ? by('items', id) : null;
+  form(x ? 'Edit ' + x.name : 'Add an item', [{ k: 'name', label: 'Item', req: true }, { k: 'qty', label: 'Amount', half: true, ph: '3 sets, €200…' }, { k: 'category', label: 'Category', half: true, req: true, list: [...new Set([...PACK.map(p => p[0]), ...items().map(i => i.category)])], ph: 'Pick or type a new one' }, ...(x ? [] : [{ k: 'photo', label: 'Photo', type: 'files', one: true }]), { k: 'note', label: 'Note' }], x || { category: cat || '' }, async v => {
+    const { photo, ...r } = v, known = [...PACK.map(p => p[0]), ...items().map(i => i.category)].find(c => sameName(c, r.category)), n = { ...(x || { id: uid(), trip_id: tripId, created_at: new Date().toISOString() }), ...r, category: known || r.category };
+    await save({ items: [n] }); refreshSheets(); toast(x ? 'Saved' : `${n.name} is on your list`); if (photo?.length) await addPhotos(photo, 'item', n.id, { is_cover: true });
+  }, { submit: x ? 'Save' : 'Add item' });
+}
+const goneItem = attempt(async id => { const x = by('items', id); await save({ items: [{ ...x, gone: !x.gone }] }); refreshSheets(); toast(x.gone ? `${x.name} is back on your checklists` : `${x.name} is off your checklists`); });
+const delItem = attempt(async (id, el) => {
+  const x = by('items', id), ph = S.photos.filter(p => p.owner_type === 'item' && p.owner_id === id).map(p => p.id); if (!await ask(`Delete ${x.name}?`, `It leaves every checklist${ph.length ? ', and its photo is deleted' : ''}. If you only used it up, choose “Used up or left at home” instead.`, 'Delete', true)) return;
+  await save({}, { items: [id], checks: S.checks.filter(c => c.item_id === id).map(c => c.id), photos: ph, files: ph }); dropUrls(ph); el.closest('dialog')?.close(); refreshSheets(); toast(`${x.name} deleted`);
+});
+
 /* ================= resets, backup, files ================= */
 const resetActivity = attempt(async () => {
-  if (!await ask('Reset activity?', 'Clears visited, found and arrived marks and starts the journey again. Your plan, photos and people stay.', 'Reset activity')) return;
-  const undo = snapshot(), pl = mine('places').map(({ visited_at, ...p }) => ({ ...p, visit_status: 'saved' }));
-  await save({ places: pl, steps: mine('steps').map(s => ({ ...s, status: s.role === 'origin' ? 'reached' : 'todo', reached_at: s.role === 'origin' ? 1 : null })), cities: cities().map(c => ({ ...c, manual: false })) });
+  if (!await ask('Reset activity?', 'Clears visited, found, arrived and packed marks and starts the journey again. Your plan, packing list, photos and people stay.', 'Reset activity')) return;
+  const back = snapshot(), ticks = mine('checks'), undo = async () => { await back(); await save({ checks: ticks }); refreshSheets(); }, pl = mine('places').map(({ visited_at, ...p }) => ({ ...p, visit_status: 'saved' }));
+  await save({ places: pl, steps: mine('steps').map(s => ({ ...s, status: s.role === 'origin' ? 'reached' : 'todo', reached_at: s.role === 'origin' ? 1 : null })), cities: cities().map(c => ({ ...c, manual: false })) }, { checks: ticks.map(c => c.id) });
   for (const c of cities()) await replan(c.id); toast('Activity reset', undo);
 });
 const resetPlan = attempt(async () => {
-  if (!await ask(`Delete the plan “${trip().title}”?`, 'This deletes its flights, buses, stays, places and route, and it cannot be undone. Your own photos and the people you met are kept.', 'Delete the plan', true)) return;
+  if (!await ask(`Delete the plan “${trip().title}”?`, 'This deletes its flights, buses, stays, places and route, and it cannot be undone. Your packing list, your own photos and the people you met are kept.', 'Delete the plan', true)) return;
   const ids = s => mine(s).map(x => x.id), all = [...ids('places'), ...ids('hubs'), ...ids('segments'), ...ids('cities')], stock = S.photos.filter(p => p.stock && p.trip_id === tripId).map(p => p.id);
-  await save({ photos: orphans(all).concat(S.photos.filter(p => !p.stock && p.trip_id === tripId && !all.includes(p.owner_id)).map(p => ({ ...p, city_label: cityName(p.city_id) }))), links: orphanLinks(all) }, { places: ids('places'), hubs: ids('hubs'), segments: ids('segments'), cities: ids('cities'), steps: ids('steps'), hops: ids('hops'), photos: stock, files: stock });
+  await save({ photos: orphans(all).concat(S.photos.filter(p => !p.stock && p.trip_id === tripId && !all.includes(p.owner_id)).map(p => ({ ...p, city_label: cityName(p.city_id) }))), links: orphanLinks(all) }, { places: ids('places'), hubs: ids('hubs'), segments: ids('segments'), cities: ids('cities'), steps: ids('steps'), hops: ids('hops'), checks: ids('checks'), photos: stock, files: stock });
   dropUrls(stock); toast('Plan deleted. Photos and people are kept.');
 });
 const deleteTrip = attempt(async () => {
-  const t = trip(), n = S.photos.filter(p => !p.stock && p.trip_id === tripId).length; if (!await ask(`Delete “${t.title}” completely?`, `This deletes the plan${n ? ` and its ${n} photo${n > 1 ? 's' : ''}` : ''} for good. People stay in your list. Make a backup first if you are not sure.`, 'Delete everything', true)) return;
-  const ids = s => mine(s).map(x => x.id), ph = ids('photos'), keep = orphanLinks([...ids('places'), ...ids('hubs'), ...ids('segments')]), id = tripId, del = Object.fromEntries(['cities', 'hubs', 'segments', 'places', 'steps', 'hops', 'photos'].map(s => [s, ids(s)]));
+  const t = trip(), n = S.photos.filter(p => !p.stock && p.trip_id === tripId).length; if (!await ask(`Delete “${t.title}” completely?`, `This deletes the plan, its packing list${n ? ` and its ${n} photo${n > 1 ? 's' : ''}` : ''} for good. People stay in your list. Make a backup first if you are not sure.`, 'Delete everything', true)) return;
+  const ids = s => mine(s).map(x => x.id), ph = ids('photos'), keep = orphanLinks([...ids('places'), ...ids('hubs'), ...ids('segments')]), id = tripId, del = Object.fromEntries(['cities', 'hubs', 'segments', 'places', 'steps', 'hops', 'photos', 'items', 'checks'].map(s => [s, ids(s)]));
   tripId = S.trips.find(x => x.id !== id)?.id || null; await save({ links: keep }, { ...del, trips: [id], files: ph }); dropUrls(ph); toast(`${t.title} deleted`);
 });
 const backup = attempt(async () => {
@@ -542,7 +604,7 @@ const openFile = attempt(async file => {
   for (const s of db.STORES) put[s] = (x.data[s] || []).filter(r => r && typeof r.id === 'string' && (full || !(tripsHere.has(r.trip_id) && s === 'steps' && S.steps.some(q => q.trip_id === r.trip_id)) && !by(s, r.id)));
   const need = x.files.filter(f => put.photos.some(p => p.id === f.id) && !(has.has(f.id)));
   for (let i = 0; i < need.length; i++) { await db.write({ put: { files: [await x.read(need[i])] } }); if (i % 10 === 9) toast(`Opening photos, ${i + 1} of ${need.length}…`); }
-  const del = full ? { steps: S.steps.filter(s => t.some(a => a.id === s.trip_id)).map(s => s.id) } : {};
+  const del = full ? Object.fromEntries(['steps', 'checks'].map(k => [k, S[k].filter(s => t.some(a => a.id === s.trip_id)).map(s => s.id)])) : {};
   if (t.length) tripId = t[0].id; await save(put, del); navigator.storage?.persist?.();
   toast(Object.values(put).some(a => a.length) ? `${names} is on this phone` : 'Everything in this file is already here');
 });
@@ -550,7 +612,7 @@ $('#open').onchange = e => { if (e.target.files[0]) openFile(e.target.files[0]);
 
 function manage() {
   const b = (act, ic, label, sub = '') => `<button type="button" data-act="${act}" data-then="close">${icon(ic)}<span>${label}${sub ? `<small>${sub}</small>` : ''}</span></button>`;
-  sheet(() => `<div class="pad"><h2>Manage</h2><div class="menu">${b('people', 'users', 'People I met', `${S.people.length} saved`)}${b('photos', 'camera', 'Photos')}${b('story', 'book-open', 'Trip story')}</div><div class="menu">${b('addtransport', 'plane', 'Add transport')}${b('addstay', 'bed-double', 'Add stay')}${b('addplace', 'landmark', 'Add place')}${b('edit', 'pencil', editing ? 'Finish editing' : 'Edit plan')}${b('newplan', 'plus', 'New plan')}</div><div class="menu">${b('backup', 'download', 'Back up to a file', 'Your only copy is on this phone')}${b('openfile', 'upload', 'Open a trip or backup file')}</div><div class="menu">${b('resetactivity', 'rotate-ccw', 'Reset activity', 'Clears visited and arrived marks only')}${b('resetplan', 'trash-2', 'Reset plan', 'Deletes the itinerary, keeps memories')}${b('deletetrip', 'trash-2', 'Delete this trip')}</div></div>`, { label: 'Manage' });
+  sheet(() => `<div class="pad"><h2>Manage</h2><div class="menu">${b('pack', 'list-checks', 'Packing checklist', `${taking().length} things`)}${b('people', 'users', 'People I met', `${S.people.length} saved`)}${b('photos', 'camera', 'Photos')}${b('story', 'book-open', 'Trip story')}</div><div class="menu">${b('addtransport', 'plane', 'Add transport')}${b('addstay', 'bed-double', 'Add stay')}${b('addplace', 'landmark', 'Add place')}${b('edit', 'pencil', editing ? 'Finish editing' : 'Edit plan')}${b('newplan', 'plus', 'New plan')}</div><div class="menu">${b('backup', 'download', 'Back up to a file', 'Your only copy is on this phone')}${b('openfile', 'upload', 'Open a trip or backup file')}</div><div class="menu">${b('resetactivity', 'rotate-ccw', 'Reset activity', 'Clears visited and arrived marks only')}${b('resetplan', 'trash-2', 'Reset plan', 'Deletes the itinerary, keeps memories')}${b('deletetrip', 'trash-2', 'Delete this trip')}</div></div>`, { label: 'Manage' });
 }
 
 /* ================= wiring ================= */
@@ -567,6 +629,7 @@ const A = {
   addtransport: addTransport, addstay: () => editHub(), addplace: d => editPlace(null, d.id), editplace: d => editPlace(d.id), edithub: d => editHub(d.id), editseg: d => editSeg(d.id), edithop: d => editHop(d.from, d.to), delplace: d => removeEntity('place', d.id), delhub: d => removeEntity('hub', d.id), delseg: d => removeSeg(d.id),
   edit: () => { editing = !editing; draw(); if (editing) $('.journey')?.scrollIntoView(); }, up: d => move(d.id, -1), down: d => move(d.id, 1), replan: attempt(async d => { const u = snapshot(); await replan(d.id); toast('Route updated', u); }),
   remove: attempt(async d => { const s = by('steps', d.id); if (s.entity_type === 'segment') return removeSeg(s.entity_id); if (!s.inner) return toast('This station belongs to a flight, bus or train. Remove that instead.'); const u = snapshot(); await save({ cities: [{ ...by('cities', s.city_id), manual: true }] }, { steps: [s.id] }); toast('Removed from the route', u); }),
+  pack: d => packPage(d.id), tick, additem: d => editItem(null, d.cat), edititem: d => editItem(d.id), goneitem: d => goneItem(d.id), delitem: (d, el) => delItem(d.id, el),
   newplan: newPlan, resetactivity: resetActivity, resetplan: resetPlan, deletetrip: deleteTrip, backup, openfile: () => $('#open').click(), update: () => waitingSW?.postMessage('update')
 };
 document.addEventListener('click', e => {

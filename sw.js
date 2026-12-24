@@ -1,5 +1,5 @@
 // Keeps the app itself on the phone so it opens without internet. Trip data never passes through here.
-const V = 'medora-1';
+const V = 'medora-2';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/ui.js', 'js/db.js', 'js/plan.js', 'js/airports.js', 'icons.svg', 'manifest.webmanifest', 'fonts/overpass-latin.woff2', 'fonts/overpass-latin-ext.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('medora-') && n !== V).map(n => caches.delete(n)))).then(() => self.clients.claim())));
