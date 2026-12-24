@@ -521,7 +521,7 @@ const categories = list => { const o = PACK.map(x => x[0]), k = [...new Set(list
 function packCard(here, next) {
   const g = nextTransfer(), l = taking(); if (!g || !l.length) return '';
   const miss = l.filter(x => !isPacked(g.id, x.id)), soon = !here || here.role === 'origin' || ['checkout', 'luggage', 'depart', 'arrive'].includes(next?.role) || next?.entity_type === 'segment';
-  return `<button class="after ${miss.length && soon ? 'hot' : ''}" type="button" data-act="pack" data-id="${g.id}"><span class="ph thumb ${miss.length ? '' : 'ok'}">${icon(miss.length ? 'list-checks' : 'check')}</span><span><span class="over">Checklist for ${esc(segLabel(g))}</span><b>${miss.length ? `${l.length - miss.length} of ${l.length} packed` : 'Everything is packed'}</b>${miss.length ? `<span class="meta">Still to pack: ${miss.slice(0, 3).map(x => `<bdi>${esc(x.name)}</bdi>`).join(', ')}${miss.length > 3 ? ` and ${miss.length - 3} more` : ''}</span>` : ''}</span>${icon('chevron-right')}</button>`;
+  return `<button class="after ${miss.length && soon ? 'hot' : ''}" type="button" data-act="pack" data-id="${g.id}"><div class="ph thumb ${miss.length ? '' : 'ok'}">${icon(miss.length ? 'list-checks' : 'check')}</div><span><span class="over">Checklist for ${esc(segLabel(g))}</span><b>${miss.length ? `${l.length - miss.length} of ${l.length} packed` : 'Everything is packed'}</b>${miss.length ? `<span class="meta">Still to pack: ${miss.slice(0, 3).map(x => `<bdi>${esc(x.name)}</bdi>`).join(', ')}${miss.length > 3 ? ` and ${miss.length - 3} more` : ''}</span>` : ''}</span>${icon('chevron-right')}</button>`;
 }
 function packRow(x, seg) {
   const on = seg && isPacked(seg, x.id), c = cover('item', x.id);
